@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>圖片轉文字小幫手</title>
+    
+    <!-- PWA / 手機 App 專用設定 -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="圖片轉文件">
+    
+    <!-- App 封面圖標 (請將 icon.png 放在同一資料夾) -->
+    <link rel="apple-touch-icon" href="icon.png">
+    <link rel="icon" type="image/png" href="icon.png">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Tesseract.js for OCR -->
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        /* 自訂捲軸樣式 */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        /* 防止 iOS 點擊高光 */
+        * { -webkit-tap-highlight-color: transparent; }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans antialiased h-screen flex flex-col overflow-hidden">
+
+    <!-- 頂部導覽列 -->
+    <header class="bg-blue-600 text-white p-4 shadow-md flex justify-between items-center shrink-0">
+        <div class="flex items-center gap-2">
+            <i data-lucide="scan-text" class="w-6 h-6"></i>
+            <h1 class="text-xl font-bold">圖片轉文件</h1>
+        </div>
+        <button id="settingsBtn" class="p-2 hover:bg-blue-700 rounded-full transition">
+            <i data-lucide="settings" class="w-5 h-5"></i>
+        </button>
+    </header>
+
+    <!-- 主要內容區 -->
+    <main class="flex-1 overflow-y-auto relative">
+        
+        <!-- 階段 1：上傳/拍照 (預設顯示) -->
+        <div id="step-upload" class="h-full flex flex-col items-center justify-center p-6 space-y-6">
+            <div class="w-48 h-48 bg-blue-100 rounded-full flex items-center justify-center mb-4 shadow-inner">
+                <i data-lucide="camera" class="w-20 h-20 text-blue-500"></i>
+            </div>
+            <h2 class="text-2xl font-bold text-gray-700 text-center">請提供要辨識的圖片</h2>
+            <p class="text-gray-500 text-center mb-8">支援繁體中文與英文辨識</p>
+
+            <div class="w-full max-w-sm space-y-4">
+                <!-- 拍照按鈕 (在手機上會優先開啟相機) -->
+                <label class="flex items-center justify-center w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-4 px-6 rounded-2xl shadow-lg cursor-pointer transition transform active:scale-95">
+                    <i data-lucide="camera" class="mr-2"></i>
+                    <span>拍照</span>
+                    <input type="file" accept="image/*" capture="environment" class="hidden" id="cameraInput">
+                </label>
+
+                <!-- 從相簿選擇 -->
+                <label class="flex items-center justify-center w-full bg-white border-2 border-blue-600 text-blue-600 hover:bg-blue-50 font-semibold py-4 px-6 rounded-2xl shadow-sm cursor-pointer transition transform active:scale-95">
+                    <i data-lucide="image" class="mr-2"></i>
+                    <span>從相簿選擇</span>
+                    <input type="file" accept="image/*" class="hidden" id="galleryInput">
+                </label>
+            </div>
+        </div>
+
+        <!-- 階段 2：處理中 (OCR 辨識進度) -->
+        <div id="step-processing" class="h-full flex flex-col items-center justify-center p-6 space-y-6 hidden bg-white">
+            <div class="relative w-32 h-32">
+                <!-- 圖片預覽 -->
+                <img id="imagePreview" class="w-full h-full object-cover rounded-xl shadow-md opacity-50" src="" alt="預覽圖">
+                <!-- 旋轉的 loading 圖示 -->
+                <div class="absolute inset-0 flex items-center justify-center">
+                    <i data-lucide="loader-2" class="w-10 h-10 text-blue-600 animate-spin"></i>
+                </div>
+            </div>
+            
+            <h3 class="text-xl font-semibold text-gray-700">正在萃取文字...</h3>
+            
+            <!-- 進度條 -->
+            <div class="w-full max-w-xs bg-gray-200 rounded-full h-2.5 mb-4 dark:bg-gray-700">
+                <div id="ocrProgressBar" class="bg-blue-600 h-2.5 rounded-full transition-all duration-300" style="width: 0%"></div>
+            </div>
+            <p id="ocrStatusText" class="text-sm text-gray-500">載入辨識引擎中 (初次使用可能需要幾秒鐘下載語言包)</p>
+        </div>
+
+        <!-- 階段 3：編輯與輸出 -->
+        <div id="step-result" class="h-full flex flex-col p-4 hidden bg-gray-50">
+            <div class="flex justify-between items-center mb-2">
+                <h3 class="font-semibold text-gray-700 flex items-center gap-2">
+                    <i data-lucide="edit-3" class="w-4 h-4"></i>
+                    辨識結果 (可編輯)
+                </h3>
+                <button id="reuploadBtn" class="text-blue-600 text-sm font-medium hover:underline flex items-center gap-1">
+                    <i data-lucide="refresh-cw" class="w-3 h-3"></i>重新上傳
+                </button>
+            </div>
+            
+            <!-- 編輯區 -->
+            <textarea id="resultTextarea" class="flex-1 w-full p-4 rounded-xl border border-gray-300 shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 resize-none text-gray-700 text-base leading-relaxed mb-4" placeholder="辨識結果將顯示於此..."></textarea>
+
+            <!-- 輸出操作區 -->
+            <div class="space-y-3 shrink-0">
+                <div class="flex gap-3">
+                    <button id="copyBtn" class="flex-1 bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 py-3 rounded-xl font-medium shadow-sm flex items-center justify-center gap-2 transition active:scale-95">
+                        <i data-lucide="copy" class="w-4 h-4"></i> 複製
+                    </button>
+                    <button id="downloadWordBtn" class="flex-1 bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 py-3 rounded-xl font-medium shadow-sm flex items-center justify-center gap-2 transition active:scale-95">
+                        <i data-lucide="file-down" class="w-4 h-4"></i> 下載 Word
+                    </button>
+                </div>
+                <button id="uploadToDriveBtn" class="w-full bg-blue-600 hover:bg-blue-700 text-white py-3.5 rounded-xl font-semibold shadow-md flex items-center justify-center gap-2 transition active:scale-95">
+                    <i data-lucide="cloud-upload" class="w-5 h-5"></i>
+                    上傳至雲端硬碟 (Apps Script)
+                </button>
+            </div>
+        </div>
+    </main>
+
+    <!-- 提示訊息 Toast -->
+    <div id="toast" class="fixed bottom-20 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white px-6 py-3 rounded-full shadow-lg transition-opacity duration-300 opacity-0 pointer-events-none z-50 flex items-center gap-2">
+        <i data-lucide="info" class="w-4 h-4"></i>
+        <span id="toastMsg">訊息</span>
+    </div>
+
+    <!-- 設定 Google API 的 Modal -->
+    <div id="settingsModal" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+            <div class="p-4 border-b flex justify-between items-center bg-gray-50">
+                <h3 class="text-lg font-bold text-gray-800 flex items-center gap-2">
+                    <i data-lucide="settings" class="w-5 h-5"></i>
+                    進階設定 (Apps Script)
+                </h3>
+                <button id="closeSettingsBtn" class="text-gray-500 hover:text-gray-800">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-6 overflow-y-auto">
+                <p class="text-sm text-gray-600 mb-4">
+                    若要將文字直接上傳至 Google 雲端硬碟，您需要部署一個 Google Apps Script (Web App) 並將其網址填入下方。
+                </p>
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Apps Script 部署網址 (Web App URL)</label>
+                        <input type="text" id="appsScriptUrlInput" placeholder="https://script.google.com/macros/s/.../exec" class="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm">
+                    </div>
+                </div>
+            </div>
+            <div class="p-4 border-t bg-gray-50 flex justify-end">
+                <button id="saveSettingsBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg font-medium">儲存設定</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 初始化 Lucide 圖示
+        lucide.createIcons();
+
+        // DOM 元素參考
+        const stepUpload = document.getElementById('step-upload');
+        const stepProcessing = document.getElementById('step-processing');
+        const stepResult = document.getElementById('step-result');
+        const cameraInput = document.getElementById('cameraInput');
+        const galleryInput = document.getElementById('galleryInput');
+        const imagePreview = document.getElementById('imagePreview');
+        const ocrProgressBar = document.getElementById('ocrProgressBar');
+        const ocrStatusText = document.getElementById('ocrStatusText');
+        const resultTextarea = document.getElementById('resultTextarea');
+        const reuploadBtn = document.getElementById('reuploadBtn');
+        const copyBtn = document.getElementById('copyBtn');
+        const downloadWordBtn = document.getElementById('downloadWordBtn');
+        const uploadToDriveBtn = document.getElementById('uploadToDriveBtn');
+        
+        // Modal & Toast 元素
+        const settingsModal = document.getElementById('settingsModal');
+        const settingsBtn = document.getElementById('settingsBtn');
+        const closeSettingsBtn = document.getElementById('closeSettingsBtn');
+        const saveSettingsBtn = document.getElementById('saveSettingsBtn');
+        const appsScriptUrlInput = document.getElementById('appsScriptUrlInput');
+        const toast = document.getElementById('toast');
+        const toastMsg = document.getElementById('toastMsg');
+
+        // 狀態管理
+        let currentFile = null;
+        // 將你專屬的 Apps Script 網址設定為預設值
+        let APP_SCRIPT_URL = localStorage.getItem('appsScriptUrl') || 'https://script.google.com/macros/s/AKfycbzW9K33gVPzN3WpUuUoQnPlhD_8SywF9HggNysrjLaT5pYPAP9JfJKRcyXzwIHjEur8/exec';
+
+        // 載入設定
+        appsScriptUrlInput.value = APP_SCRIPT_URL;
+
+        // UI 切換函數
+        function showStep(stepName) {
+            stepUpload.classList.add('hidden');
+            stepProcessing.classList.add('hidden');
+            stepResult.classList.add('hidden');
+
+            if(stepName === 'upload') stepUpload.classList.remove('hidden');
+            if(stepName === 'processing') stepProcessing.classList.remove('hidden');
+            if(stepName === 'result') stepResult.classList.remove('hidden');
+        }
+
+        function showToast(message, duration = 3000) {
+            toastMsg.textContent = message;
+            toast.classList.remove('opacity-0');
+            setTimeout(() => {
+                toast.classList.add('opacity-0');
+            }, duration);
+        }
+
+        // 檔案處理
+        async function handleImageSelection(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            currentFile = file;
+            
+            // 顯示預覽圖
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                imagePreview.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+
+            showStep('processing');
+            await processOCR(file);
+        }
+
+        cameraInput.addEventListener('change', handleImageSelection);
+        galleryInput.addEventListener('change', handleImageSelection);
+
+        reuploadBtn.addEventListener('click', () => {
+            cameraInput.value = '';
+            galleryInput.value = '';
+            showStep('upload');
+        });
+
+        // ================= 圖片預處理 =================
+        // 將圖片轉灰階、提高對比、並適度放大，幫助提升 OCR 辨識率
+        async function optimizeImageForOCR(file) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        const ctx = canvas.getContext('2d');
+                        
+                        // 放大圖片以提升 Tesseract 對小字的辨識度 (限制最大 2500px 增加清晰度)
+                        const scale = Math.min(2500 / Math.max(img.width, img.height), 2.5);
+                        canvas.width = img.width * scale;
+                        canvas.height = img.height * scale;
+                        
+                        // 填滿白底，避免透明背景變黑
+                        ctx.fillStyle = 'white'; 
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                        
+                        // 取得像素進行對比度增強
+                        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                        const data = imageData.data;
+                        for (let i = 0; i < data.length; i += 4) {
+                            // 使用較精確的灰階公式 (亮度)
+                            let r = data[i], g = data[i + 1], b = data[i + 2];
+                            let gray = 0.299 * r + 0.587 * g + 0.114 * b;
+                            
+                            // 強效二值化與對比增強 (Thresholding)
+                            // 讓深色文字變極黑，淺色背景變極白，有效消除陰影與紙張紋理
+                            let color = gray < 160 ? Math.max(0, gray - 60) : 255;
+                            
+                            data[i] = data[i + 1] = data[i + 2] = color;
+                        }
+                        ctx.putImageData(imageData, 0, 0);
+                        
+                        // 回傳處理後的高畫質 Data URL
+                        resolve(canvas.toDataURL('image/jpeg', 1.0));
+                    };
+                    img.src = e.target.result;
+                };
+                reader.readAsDataURL(file);
+            });
+        }
+
+        // 執行 OCR (Tesseract.js)
+        async function processOCR(file) {
+            try {
+                // 顯示進度
+                ocrProgressBar.style.width = '0%';
+                ocrStatusText.textContent = '正在優化圖片畫質...';
+
+                // 1. 執行圖片預處理
+                const optimizedImage = await optimizeImageForOCR(file);
+
+                ocrStatusText.textContent = '初始化高精度引擎...';
+
+                // 改用 createWorker 取得更深度的參數控制權
+                const worker = await Tesseract.createWorker('chi_tra+eng', 1, {
+                    logger: m => {
+                        console.log(m);
+                        if (m.status === 'recognizing text') {
+                            const progress = Math.round(m.progress * 100);
+                            ocrProgressBar.style.width = `${progress}%`;
+                            ocrStatusText.textContent = `深度解析文字中 (${progress}%)`;
+                        } else if (m.status.includes('loading') || m.status.includes('initializing')) {
+                            ocrStatusText.textContent = '載入核心模型...';
+                        }
+                    }
+                });
+
+                // 設定進階參數：強制視為單一文字區塊 (PSM: 6)，可大幅減少隨機亂斷行
+                await worker.setParameters({
+                    tessedit_pageseg_mode: '6',
+                    preserve_interword_spaces: '0'
+                });
+
+                const text = await worker.recognize(optimizedImage);
+                await worker.terminate();
+
+                // ================= 文字後處理 =================
+                let finalResult = text.data.text;
+                
+                // A. 移除中文字之間被 Tesseract 誤加的空白 (保留英文單字間的空白)
+                finalResult = finalResult.replace(/([\u4e00-\u9fa5])\s+([\u4e00-\u9fa5])/g, '$1$2');
+                finalResult = finalResult.replace(/([\u4e00-\u9fa5])\s+([\u4e00-\u9fa5])/g, '$1$2'); // 執行兩次確保乾淨
+                
+                // B. 修復段落：如果這行的結尾「不是」標點符號，就自動跟下一行接起來
+                finalResult = finalResult.replace(/([^\n。！？.!?])\s*\n\s*([^\n])/g, '$1$2'); 
+                
+                // C. 確保真正的段落換行被保留 (將多個連續換行壓縮為兩個，變成空一行)
+                finalResult = finalResult.replace(/\n{2,}/g, '\n\n');
+
+                // 辨識完成
+                resultTextarea.value = finalResult.trim() || '未能辨識出任何文字，請嘗試更清晰的圖片。';
+                showStep('result');
+
+            } catch (error) {
+                console.error(error);
+                alert('文字辨識失敗，請稍後再試。');
+                showStep('upload');
+            }
+        }
+
+        // 複製文字
+        copyBtn.addEventListener('click', () => {
+            resultTextarea.select();
+            document.execCommand('copy');
+            showToast('已複製到剪貼簿');
+        });
+
+        // 下載為 Word (.doc 格式，Google 文件可完美相容)
+        downloadWordBtn.addEventListener('click', () => {
+            const text = resultTextarea.value;
+            if (!text) {
+                showToast('沒有文字可以下載');
+                return;
+            }
+
+            // 使用 HTML 格式包裝讓 Word 讀取
+            const htmlContent = `
+                <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+                <head><meta charset='utf-8'><title>Export HTML To Doc</title></head>
+                <body>
+                    ${text.replace(/\n/g, '<br>')}
+                </body>
+                </html>
+            `;
+            
+            const blob = new Blob(['\ufeff', htmlContent], {
+                type: 'application/msword'
+            });
+            
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `OCR文件_${new Date().getTime()}.doc`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+            
+            showToast('文件已下載，可上傳至 Google 雲端');
+        });
+
+        // --- Google Apps Script 相關設定與實作 ---
+
+        // 開關設定 Modal
+        settingsBtn.addEventListener('click', () => settingsModal.classList.remove('hidden'));
+        closeSettingsBtn.addEventListener('click', () => settingsModal.classList.add('hidden'));
+        
+        saveSettingsBtn.addEventListener('click', () => {
+            APP_SCRIPT_URL = appsScriptUrlInput.value.trim();
+            localStorage.setItem('appsScriptUrl', APP_SCRIPT_URL);
+            settingsModal.classList.add('hidden');
+            showToast('設定設定已儲存');
+        });
+
+        // 上傳至雲端硬碟按鈕 (透過 Apps Script)
+        uploadToDriveBtn.addEventListener('click', async () => {
+            if (!APP_SCRIPT_URL) {
+                // 如果沒有設定 Apps Script URL，給予提示並開啟設定
+                alert("未設定 Apps Script 網址！\n請先在右上角設定中輸入您部署的 Web App URL。");
+                settingsModal.classList.remove('hidden');
+                return;
+            }
+
+            const text = resultTextarea.value;
+            if (!text) {
+                showToast('內容為空，無法建立文件');
+                return;
+            }
+
+            const docTitle = `OCR辨識文件_${new Date().getTime()}.txt`;
+            showToast('正在上傳至雲端硬碟...', 10000);
+            
+            try {
+                // 使用 fetch 傳送 POST 請求到 Apps Script
+                const response = await fetch(APP_SCRIPT_URL, {
+                    method: 'POST',
+                    // 將資料轉為純文字 (JSON 格式) 避免複雜的 CORS preflight 請求
+                    headers: {
+                        'Content-Type': 'text/plain;charset=utf-8',
+                    },
+                    body: JSON.stringify({
+                        action: 'save',
+                        filename: docTitle,
+                        text: text
+                    })
+                });
+
+                const result = await response.json();
+
+                if (result.status === 'success') {
+                    showToast('上傳成功！');
+                    // 詢問使用者是否要直接開啟檔案
+                    if(confirm("檔案已成功建立於雲端硬碟！\n是否要立即開啟查看？")) {
+                        window.open(result.url, '_blank');
+                    }
+                } else {
+                    throw new Error(result.message || '上傳失敗');
+                }
+
+            } catch (error) {
+                console.error(error);
+                showToast('上傳失敗，請檢查網址或 Apps Script 設定。');
+            }
+        });
+    </script>
+</body>
+</html>
